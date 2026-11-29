@@ -63,3 +63,44 @@ test('it removes duplicates', function () {
 test('it resolves nothing for a directory without PHP files', function () {
     expect(FileResolver::resolve([$this->fixtures.'/EmptyDir']))->toBe([]);
 });
+
+test('it skips empty paths instead of resolving the working directory', function () {
+    expect(FileResolver::resolve(['', '  ']))->toBe([])
+        ->and(FileResolver::resolve(['', $this->fixtures.'/SimpleClass.php']))->toBe([$this->fixtures.'/SimpleClass.php']);
+});
+
+test('it filters a symbolic link by its own name, like the directory scan', function () {
+    $directory = sys_get_temp_dir().'/type-coverage-'.uniqid();
+    mkdir($directory);
+    symlink($this->fixtures.'/view.blade.php', $directory.'/View.php');
+    symlink($this->fixtures.'/SimpleClass.php', $directory.'/simple.blade.php');
+
+    try {
+        expect(FileResolver::resolve([$directory.'/View.php']))->toBe([$this->fixtures.'/view.blade.php'])
+            ->and(FileResolver::resolve([$directory.'/simple.blade.php']))->toBe([])
+            ->and(FileResolver::resolve([$directory]))->toBe([$this->fixtures.'/view.blade.php']);
+    } finally {
+        unlink($directory.'/View.php');
+        unlink($directory.'/simple.blade.php');
+        rmdir($directory);
+    }
+});
+
+test('it resolves an existing directory whose name is only spaces', function () {
+    $workingDirectory = (string) getcwd();
+    $directory = sys_get_temp_dir().'/type-coverage-'.uniqid();
+    mkdir($directory.'/ ', 0777, true);
+    file_put_contents($directory.'/ /Spaced.php', "<?php\n");
+    $expected = (string) realpath($directory.'/ /Spaced.php');
+
+    chdir($directory);
+
+    try {
+        expect(FileResolver::resolve([' ']))->toBe([$expected]);
+    } finally {
+        chdir($workingDirectory);
+        unlink($directory.'/ /Spaced.php');
+        rmdir($directory.'/ ');
+        rmdir($directory);
+    }
+});

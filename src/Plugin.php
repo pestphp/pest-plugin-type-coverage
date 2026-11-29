@@ -228,7 +228,7 @@ class Plugin implements HandlesOriginalArguments
             $cache,
         );
 
-        $coverage = array_sum($totals) / count($totals);
+        $coverage = TotalCoverage::average($totals);
 
         $this->coverageLogger->output();
 
@@ -242,10 +242,9 @@ class Plugin implements HandlesOriginalArguments
                 'content' => 'Type coverage below expected: '.number_format($this->coverageMin, 1).'%, currently '.number_format(floor($coverage * 10) / 10, 1).'%',
             ]);
         } else {
-            $totalCoverageAsString = $coverage === 0
-                ? '0.0'
-                : number_format(TotalCoverage::round((float) $coverage, 1), 1, '.', '');
+            $totalCoverageAsString = number_format(TotalCoverage::round($coverage, 1), 1, '.', '');
 
+            renderUsing($this->output);
             render(<<<HTML
                 <div class="mx-2">
                     <hr class="text-gray" />

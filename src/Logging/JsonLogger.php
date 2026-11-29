@@ -47,7 +47,7 @@ final class JsonLogger implements Logger
             'format' => 'pest',
             'coverage-min' => $this->coverageMin,
             'result' => $this->logs,
-            'total' => TotalCoverage::round(array_sum(array_column($this->logs, 'percentage')) / count($this->logs), 2),
+            'total' => TotalCoverage::round(TotalCoverage::average(array_column($this->logs, 'percentage')), 2),
         ], JSON_THROW_ON_ERROR);
         file_put_contents($this->outputPath, $json);
     }

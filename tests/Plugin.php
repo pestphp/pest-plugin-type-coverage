@@ -1,8 +1,11 @@
 <?php
 
+use Pest\Support\Container;
+use Pest\Support\View;
 use Pest\TypeCoverage\Plugin;
 use Pest\TypeCoverage\Support\FileCache;
 use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\Console\Output\OutputInterface;
 
 beforeEach(fn () => pokio()->useSync());
 
@@ -309,6 +312,8 @@ test('it skips missing paths', function () {
 test('it fails when the given paths contain no PHP files', function () {
     $output = new BufferedOutput;
 
+    View::renderUsing($output);
+
     $level = ob_get_level();
 
     try {
@@ -316,12 +321,41 @@ test('it fails when the given paths contain no PHP files', function () {
             '--type-coverage', '--', __DIR__.'/PathFixtures/EmptyDir', __DIR__.'/PathFixtures/NonExistent.php',
         ]))->toThrow(Exception::class, '1');
     } finally {
+        View::renderUsing(Container::getInstance()->get(OutputInterface::class));
+
         while (ob_get_level() > $level) {
             ob_end_clean();
         }
     }
 
-    expect($output->fetch())->not->toContain('PathFixtures');
+    expect($output->fetch())->toContain('No PHP files found in the specified paths.');
+});
+
+test('it passes when the given paths only declare traits', function () {
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--', __DIR__.'/Fixtures/Concern.php',
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toContain('Total: 100.0 %')
+        ->not->toContain('Concern.php');
+});
+
+test('it passes when the shard gets none of the given paths', function () {
+    $file = (string) realpath(__DIR__.'/PathFixtures/SimpleClass.php');
+    $otherShard = 2 - (crc32($file) % 2);
+
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--shard='.$otherShard.'/2', '--', $file,
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toContain('Total: 100.0 %')
+        ->not->toContain('SimpleClass.php');
 });
 
 test('it combines the given paths with other options', function () {
