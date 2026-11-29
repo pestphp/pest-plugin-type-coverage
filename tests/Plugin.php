@@ -1,8 +1,11 @@
 <?php
 
+use Pest\Support\Container;
+use Pest\Support\View;
 use Pest\TypeCoverage\Plugin;
 use Pest\TypeCoverage\Support\FileCache;
 use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\Console\Output\OutputInterface;
 
 beforeEach(fn () => pokio()->useSync());
 
@@ -237,3 +240,161 @@ test('it detects trait declarations', function (string $code, bool $declaresTrai
     'enum case' => ['enum Bar { case trait; }', false],
     'named argument' => ['bar(trait: 1);', false],
 ]);
+
+function typeCoveragePlugin(BufferedOutput $output): Plugin
+{
+    return new class($output, new FileCache) extends Plugin
+    {
+        public function exit(int $code): never
+        {
+            throw new Exception((string) $code);
+        }
+    };
+}
+
+test('it extracts the paths given after the `--` separator', function (array $arguments, array $paths) {
+    expect(typeCoveragePlugin(new BufferedOutput)->extractFileArguments($arguments))->toBe($paths);
+})->with([
+    'paths' => [['vendor/bin/pest', '--type-coverage', '--', 'file1.php', 'dir1/', 'file2.php'], ['file1.php', 'dir1/', 'file2.php']],
+    'no separator' => [['vendor/bin/pest', '--type-coverage', '--min=80'], []],
+    'options after the separator' => [['vendor/bin/pest', '--type-coverage', '--', 'file1.php', '--some-option'], ['file1.php']],
+    'paths before the separator' => [['vendor/bin/pest', 'tests/Unit', '--type-coverage'], []],
+]);
+
+test('it analyses only the given file', function () {
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--', __DIR__.'/PathFixtures/SimpleClass.php',
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toMatch('/tests\/PathFixtures\/SimpleClass\.php \.+ 100%/')
+        ->not->toContain('src/', 'tests/Fixtures/', 'MissingTypes.php');
+});
+
+test('it analyses the given directories recursively', function () {
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--', __DIR__.'/PathFixtures',
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toContain('tests/PathFixtures/SimpleClass.php', 'tests/PathFixtures/MissingTypes.php', 'tests/PathFixtures/SubDir/NestedClass.php')
+        ->not->toContain('readme.txt', 'view.blade.php', 'src/', 'tests/Fixtures/');
+});
+
+test('it analyses a mix of files and directories', function () {
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--', __DIR__.'/PathFixtures/SimpleClass.php', __DIR__.'/PathFixtures/SubDir',
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toContain('tests/PathFixtures/SimpleClass.php', 'tests/PathFixtures/SubDir/NestedClass.php')
+        ->not->toContain('MissingTypes.php');
+});
+
+test('it skips missing paths', function () {
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--', __DIR__.'/PathFixtures/SimpleClass.php', __DIR__.'/PathFixtures/NonExistent.php',
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toContain('tests/PathFixtures/SimpleClass.php', 'Total: 100.0 %')
+        ->not->toContain('NonExistent.php');
+});
+
+test('it fails when the given paths contain no PHP files', function () {
+    $output = new BufferedOutput;
+
+    View::renderUsing($output);
+
+    $level = ob_get_level();
+
+    try {
+        expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+            '--type-coverage', '--', __DIR__.'/PathFixtures/EmptyDir', __DIR__.'/PathFixtures/NonExistent.php',
+        ]))->toThrow(Exception::class, '1');
+    } finally {
+        View::renderUsing(Container::getInstance()->get(OutputInterface::class));
+
+        while (ob_get_level() > $level) {
+            ob_end_clean();
+        }
+    }
+
+    expect($output->fetch())->toContain('No PHP files found in the specified paths.');
+});
+
+test('it passes when the given paths only declare traits', function () {
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--', __DIR__.'/Fixtures/Concern.php',
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toContain('Total: 100.0 %')
+        ->not->toContain('Concern.php');
+});
+
+test('it passes when the shard gets none of the given paths', function () {
+    $file = (string) realpath(__DIR__.'/PathFixtures/SimpleClass.php');
+    $otherShard = 2 - (crc32($file) % 2);
+
+    $output = new BufferedOutput;
+
+    expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+        '--type-coverage', '--shard='.$otherShard.'/2', '--', $file,
+    ]))->toThrow(Exception::class, '0');
+
+    expect($output->fetch())
+        ->toContain('Total: 100.0 %')
+        ->not->toContain('SimpleClass.php');
+});
+
+test('it combines the given paths with other options', function () {
+    $output = new BufferedOutput;
+
+    $level = ob_get_level();
+
+    try {
+        expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+            '--type-coverage', '--compact', '--min=90', '--', __DIR__.'/PathFixtures/MissingTypes.php',
+        ]))->toThrow(Exception::class, '1');
+    } finally {
+        while (ob_get_level() > $level) {
+            ob_end_clean();
+        }
+    }
+
+    expect($output->fetch())->toMatch('/tests\/PathFixtures\/MissingTypes\.php \.+ pa7, rt7, pa12, pa12, rt12 50%/');
+});
+
+test('it shards the given paths', function () {
+    $analysed = [];
+
+    foreach (['1/2', '2/2'] as $shard) {
+        $output = new BufferedOutput;
+
+        expect(fn () => typeCoveragePlugin($output)->handleOriginalArguments([
+            '--type-coverage', '--shard='.$shard, '--', __DIR__.'/PathFixtures',
+        ]))->toThrow(Exception::class, '0');
+
+        preg_match_all('/tests\/PathFixtures\/\S+\.php/', $output->fetch(), $matches);
+
+        $analysed[$shard] = $matches[0];
+    }
+
+    expect(array_intersect($analysed['1/2'], $analysed['2/2']))->toBe([])
+        ->and([...$analysed['1/2'], ...$analysed['2/2']])->toEqualCanonicalizing([
+            'tests/PathFixtures/MissingTypes.php',
+            'tests/PathFixtures/SimpleClass.php',
+            'tests/PathFixtures/SubDir/NestedClass.php',
+        ]);
+});

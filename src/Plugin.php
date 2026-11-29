@@ -14,6 +14,7 @@ use Pest\TypeCoverage\Logging\JsonLogger;
 use Pest\TypeCoverage\Logging\NullLogger;
 use Pest\TypeCoverage\Support\ConfigurationSourceDetector;
 use Pest\TypeCoverage\Support\FileCache;
+use Pest\TypeCoverage\Support\FileResolver;
 use Pest\TypeCoverage\Support\NullCache;
 use Pest\TypeCoverage\Support\TotalCoverage;
 use Symfony\Component\Console\Input\ArgvInput;
@@ -125,26 +126,10 @@ class Plugin implements HandlesOriginalArguments
             }
         }
 
-        $configArg = current(array_filter($arguments, fn ($arg) => str_starts_with($arg, '--configuration=')));
-        $source = ConfigurationSourceDetector::detect($configArg ? [$configArg] : []);
-
-        if ($source === []) {
-            View::render('components.badge', [
-                'type' => 'ERROR',
-                'content' => 'No source section found. Did you forget to add a `source` section to your `phpunit.xml` file?',
-            ]);
-
-            $this->exit(1);
-        }
-
-        $files = Finder::create()
-            ->in($source)
-            ->name('*.php')
-            ->notName('*.blade.php')
-            ->files();
+        $files = $this->resolveFiles($arguments);
 
         $files = array_filter(
-            iterator_to_array($files),
+            $files,
             fn (string $file): bool => ! $this->declaresTrait((string) file_get_contents($file)),
         );
 
@@ -164,13 +149,13 @@ class Plugin implements HandlesOriginalArguments
         }
 
         if ($total > 1) {
-            $files = array_filter($files, static function ($file) use ($index, $total): bool {
-                return (crc32($file->getRealPath()) % $total) === ($index - 1);
+            $files = array_filter($files, static function (string $file) use ($index, $total): bool {
+                return (crc32((string) realpath($file)) % $total) === ($index - 1);
             });
         }
 
         Analyser::analyse(
-            array_keys($files),
+            array_values($files),
             function (Result $result) use (&$totals): void {
                 $path = str_replace(TestSuite::getInstance()->rootPath.DIRECTORY_SEPARATOR, '', $result->file);
                 $uncoveredLines = [];
@@ -243,7 +228,7 @@ class Plugin implements HandlesOriginalArguments
             $cache,
         );
 
-        $coverage = array_sum($totals) / count($totals);
+        $coverage = TotalCoverage::average($totals);
 
         $this->coverageLogger->output();
 
@@ -257,10 +242,9 @@ class Plugin implements HandlesOriginalArguments
                 'content' => 'Type coverage below expected: '.number_format($this->coverageMin, 1).'%, currently '.number_format(floor($coverage * 10) / 10, 1).'%',
             ]);
         } else {
-            $totalCoverageAsString = $coverage === 0
-                ? '0.0'
-                : number_format(TotalCoverage::round((float) $coverage, 1), 1, '.', '');
+            $totalCoverageAsString = number_format(TotalCoverage::round($coverage, 1), 1, '.', '');
 
+            renderUsing($this->output);
             render(<<<HTML
                 <div class="mx-2">
                     <hr class="text-gray" />
@@ -274,6 +258,79 @@ class Plugin implements HandlesOriginalArguments
         }
 
         $this->exit($exitCode);
+    }
+
+    /**
+     * Resolves the PHP files to analyse: the paths given after the `--` separator,
+     * or the `source` section of the PHPUnit configuration when none are given.
+     *
+     * @param  array<int, string>  $arguments
+     * @return list<string>
+     */
+    private function resolveFiles(array $arguments): array
+    {
+        $paths = $this->extractFileArguments($arguments);
+
+        if ($paths !== []) {
+            $files = FileResolver::resolve($paths);
+
+            if ($files === []) {
+                View::render('components.badge', [
+                    'type' => 'ERROR',
+                    'content' => 'No PHP files found in the specified paths.',
+                ]);
+
+                $this->exit(1);
+            }
+
+            return $files;
+        }
+
+        $configArg = current(array_filter($arguments, fn ($arg) => str_starts_with($arg, '--configuration=')));
+        $source = ConfigurationSourceDetector::detect($configArg ? [$configArg] : []);
+
+        if ($source === []) {
+            View::render('components.badge', [
+                'type' => 'ERROR',
+                'content' => 'No source section found. Did you forget to add a `source` section to your `phpunit.xml` file?',
+            ]);
+
+            $this->exit(1);
+        }
+
+        $finder = Finder::create()
+            ->in($source)
+            ->name('*.php')
+            ->notName('*.blade.php')
+            ->files();
+
+        return array_keys(iterator_to_array($finder));
+    }
+
+    /**
+     * Extracts the file and directory arguments given after the `--` separator.
+     *
+     * @param  array<int, string>  $arguments
+     * @return list<string>
+     */
+    public function extractFileArguments(array $arguments): array
+    {
+        $paths = [];
+        $afterSeparator = false;
+
+        foreach ($arguments as $argument) {
+            if ($argument === '--') {
+                $afterSeparator = true;
+
+                continue;
+            }
+
+            if ($afterSeparator && ! str_starts_with($argument, '-')) {
+                $paths[] = $argument;
+            }
+        }
+
+        return $paths;
     }
 
     /**
