@@ -237,3 +237,28 @@ test('it detects trait declarations', function (string $code, bool $declaresTrai
     'enum case' => ['enum Bar { case trait; }', false],
     'named argument' => ['bar(trait: 1);', false],
 ]);
+
+test('it reads the configuration file given', function (array $arguments) {
+    $output = new BufferedOutput;
+    $plugin = new class($output, new FileCache) extends Plugin
+    {
+        public function exit(int $code): never
+        {
+            throw new Exception($code);
+        }
+    };
+
+    expect(fn () => $plugin->handleOriginalArguments(['--type-coverage', '--no-cache', ...$arguments]))->toThrow(Exception::class, 0)
+        ->and($output->fetch())
+        ->toContain('tests/Fixtures/All.php')
+        ->not->toContain('src/Plugin.php', 'tests/Fixtures/Parameters.php');
+})->with(function () {
+    $config = 'tests/Fixtures/phpunit.include.file.xml';
+
+    return [
+        '--configuration=<file>' => [['--configuration='.$config]],
+        '--configuration <file>' => [['--configuration', $config]],
+        '-c=<file>' => [['-c='.$config]],
+        '-c <file>' => [['-c', $config]],
+    ];
+});
