@@ -124,13 +124,13 @@ class Plugin implements HandlesOriginalArguments
             }
         }
 
-        $configurationArgument = $this->configurationArgument($arguments);
-        $files = ConfigurationSourceDetector::detect($configurationArgument !== null ? [$configurationArgument] : []);
+        $configurationFile = $this->configurationFile($arguments);
+        $files = ConfigurationSourceDetector::detect($configurationFile !== null ? ['--configuration', $configurationFile] : []);
 
         if ($files === []) {
             View::render('components.badge', [
                 'type' => 'ERROR',
-                'content' => 'No source section found. Did you forget to add a `source` section to your `phpunit.xml` file?',
+                'content' => 'No source files found. Did you forget to add a `source` section to your `phpunit.xml` file, or does it exclude every file?',
             ]);
 
             $this->exit(1);
@@ -270,27 +270,25 @@ class Plugin implements HandlesOriginalArguments
     }
 
     /**
-     * Gets the configuration file argument, normalized to `--configuration=<file>`.
-     *
-     * Supports `--configuration=<file>`, `--configuration <file>`, `-c=<file>` and `-c <file>`.
+     * Gets the configuration file given with `--configuration=<file>`, `--configuration <file>`, `-c=<file>` or `-c <file>`.
      *
      * @param  array<int, string>  $arguments
      */
-    private function configurationArgument(array $arguments): ?string
+    private function configurationFile(array $arguments): ?string
     {
         $arguments = array_values($arguments);
 
         foreach ($arguments as $index => $argument) {
             if (str_starts_with($argument, '--configuration=')) {
-                return $argument;
+                return substr($argument, strlen('--configuration='));
             }
 
             if (str_starts_with($argument, '-c=')) {
-                return '--configuration='.substr($argument, 3);
+                return substr($argument, strlen('-c='));
             }
 
             if (($argument === '--configuration' || $argument === '-c') && isset($arguments[$index + 1])) {
-                return '--configuration='.$arguments[$index + 1];
+                return $arguments[$index + 1];
             }
         }
 

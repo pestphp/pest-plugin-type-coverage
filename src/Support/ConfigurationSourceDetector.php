@@ -11,6 +11,7 @@ use PHPUnit\TextUI\Configuration\FilterDirectory;
 use PHPUnit\TextUI\Configuration\FilterFile;
 use PHPUnit\TextUI\XmlConfiguration\DefaultConfiguration;
 use PHPUnit\TextUI\XmlConfiguration\Loader;
+use SebastianBergmann\FileIterator\Facade as FileIteratorFacade;
 use Symfony\Component\Finder\Finder;
 
 /**
@@ -38,8 +39,14 @@ final class ConfigurationSourceDetector
 
         $includeDirectories = self::directories($source->includeDirectories()->asArray());
         $includeFiles = self::files($source->includeFiles()->asArray());
-        $excludeDirectories = self::directories($source->excludeDirectories()->asArray());
-        $excludeFiles = self::files($source->excludeFiles()->asArray());
+        $excludedFiles = self::files($source->excludeFiles()->asArray());
+
+        foreach (self::aggregate($source->excludeDirectories()->asArray()) as $path => ['prefixes' => $prefixes, 'suffixes' => $suffixes]) {
+            $excludedFiles = [
+                ...$excludedFiles,
+                ...(new FileIteratorFacade)->getFilesAsArray($path, $suffixes, $prefixes),
+            ];
+        }
 
         $files = [];
 
@@ -57,19 +64,32 @@ final class ConfigurationSourceDetector
 
         $files = array_values(array_unique([...$files, ...$includeFiles]));
 
-        return array_values(array_filter($files, static function (string $file) use ($excludeDirectories, $excludeFiles): bool {
-            if (in_array($file, $excludeFiles, true)) {
-                return false;
+        return array_values(array_diff($files, $excludedFiles));
+    }
+
+    /**
+     * Groups the prefixes and suffixes of the given directories by path, like PHPUnit's source mapper.
+     *
+     * @param  array<int, FilterDirectory>  $directories
+     * @return array<string, array{prefixes: list<string>, suffixes: list<string>}>
+     */
+    private static function aggregate(array $directories): array
+    {
+        $aggregated = [];
+
+        foreach ($directories as $directory) {
+            $aggregated[$directory->path()] ??= ['prefixes' => [], 'suffixes' => []];
+
+            if ($directory->prefix() !== '') {
+                $aggregated[$directory->path()]['prefixes'][] = $directory->prefix();
             }
 
-            foreach ($excludeDirectories as $directory) {
-                if (str_starts_with($file, rtrim($directory, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR)) {
-                    return false;
-                }
+            if ($directory->suffix() !== '') {
+                $aggregated[$directory->path()]['suffixes'][] = $directory->suffix();
             }
+        }
 
-            return true;
-        }));
+        return $aggregated;
     }
 
     /**
