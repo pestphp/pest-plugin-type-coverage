@@ -46,3 +46,42 @@ it('excludes directories, even over included files', function () {
             realpath(__DIR__.'/../../src/Support/FileCache.php'),
         );
 });
+
+it('applies the prefix and suffix of included directories', function () {
+    $config = realpath(__DIR__.'/../Fixtures/phpunit.include.prefix.xml');
+
+    expect(ConfigurationSourceDetector::detect(['--configuration='.$config]))
+        ->toBe([realpath(__DIR__.'/../Fixtures/Parameters.php')]);
+});
+
+it('skips blade templates', function () {
+    $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.uniqid('type-coverage', true);
+    mkdir($directory);
+    $directory = realpath($directory);
+    $view = $directory.DIRECTORY_SEPARATOR.'view.blade.php';
+    $service = $directory.DIRECTORY_SEPARATOR.'Service.php';
+    $config = $directory.DIRECTORY_SEPARATOR.'phpunit.xml';
+    $directoryXml = htmlspecialchars($directory, ENT_XML1);
+
+    file_put_contents($view, '<div>{{ $name }}</div>');
+    file_put_contents($service, '<?php');
+    file_put_contents($config, <<<XML
+        <?xml version="1.0" encoding="UTF-8"?>
+        <phpunit>
+            <source>
+                <include>
+                    <directory suffix=".php">{$directoryXml}</directory>
+                </include>
+            </source>
+        </phpunit>
+        XML);
+
+    try {
+        expect(ConfigurationSourceDetector::detect(['--configuration', $config]))->toBe([$service]);
+    } finally {
+        unlink($view);
+        unlink($service);
+        unlink($config);
+        rmdir($directory);
+    }
+});
