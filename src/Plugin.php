@@ -18,7 +18,6 @@ use Pest\TypeCoverage\Support\NullCache;
 use Pest\TypeCoverage\Support\TotalCoverage;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Output\OutputInterface;
-use Symfony\Component\Finder\Finder;
 
 use function Termwind\render;
 use function Termwind\renderUsing;
@@ -125,28 +124,22 @@ class Plugin implements HandlesOriginalArguments
             }
         }
 
-        $configArg = current(array_filter($arguments, fn ($arg) => str_starts_with($arg, '--configuration=')));
-        $source = ConfigurationSourceDetector::detect($configArg ? [$configArg] : []);
+        $configurationFile = $this->configurationFile($arguments);
+        $files = ConfigurationSourceDetector::detect($configurationFile !== null ? ['--configuration', $configurationFile] : []);
 
-        if ($source === []) {
+        if ($files === []) {
             View::render('components.badge', [
                 'type' => 'ERROR',
-                'content' => 'No source section found. Did you forget to add a `source` section to your `phpunit.xml` file?',
+                'content' => 'No source files found. Did you forget to add a `source` section to your `phpunit.xml` file, or does it exclude every file?',
             ]);
 
             $this->exit(1);
         }
 
-        $files = Finder::create()
-            ->in($source)
-            ->name('*.php')
-            ->notName('*.blade.php')
-            ->files();
-
-        $files = array_filter(
-            iterator_to_array($files),
+        $files = array_values(array_filter(
+            $files,
             fn (string $file): bool => ! $this->declaresTrait((string) file_get_contents($file)),
-        );
+        ));
 
         $totals = [];
 
@@ -164,13 +157,13 @@ class Plugin implements HandlesOriginalArguments
         }
 
         if ($total > 1) {
-            $files = array_filter($files, static function ($file) use ($index, $total): bool {
-                return (crc32($file->getRealPath()) % $total) === ($index - 1);
-            });
+            $files = array_values(array_filter($files, static function (string $file) use ($index, $total): bool {
+                return (crc32($file) % $total) === ($index - 1);
+            }));
         }
 
         Analyser::analyse(
-            array_keys($files),
+            $files,
             function (Result $result) use (&$totals): void {
                 $path = str_replace(TestSuite::getInstance()->rootPath.DIRECTORY_SEPARATOR, '', $result->file);
                 $uncoveredLines = [];
@@ -274,6 +267,32 @@ class Plugin implements HandlesOriginalArguments
         }
 
         $this->exit($exitCode);
+    }
+
+    /**
+     * Gets the configuration file given with `--configuration=<file>`, `--configuration <file>`, `-c=<file>` or `-c <file>`.
+     *
+     * @param  array<int, string>  $arguments
+     */
+    private function configurationFile(array $arguments): ?string
+    {
+        $arguments = array_values($arguments);
+
+        foreach ($arguments as $index => $argument) {
+            if (str_starts_with($argument, '--configuration=')) {
+                return substr($argument, strlen('--configuration='));
+            }
+
+            if (str_starts_with($argument, '-c=')) {
+                return substr($argument, strlen('-c='));
+            }
+
+            if (($argument === '--configuration' || $argument === '-c') && isset($arguments[$index + 1])) {
+                return $arguments[$index + 1];
+            }
+        }
+
+        return null;
     }
 
     /**
