@@ -7,7 +7,7 @@ namespace Pest\TypeCoverage\Support;
 use PHPUnit\Event\Facade;
 use PHPUnit\TextUI\CliArguments\Builder;
 use PHPUnit\TextUI\CliArguments\XmlConfigurationFileFinder;
-use PHPUnit\TextUI\Configuration\FilterDirectory;
+use PHPUnit\TextUI\Configuration\SourceMapper;
 use PHPUnit\TextUI\XmlConfiguration\DefaultConfiguration;
 use PHPUnit\TextUI\XmlConfiguration\Loader;
 
@@ -17,7 +17,7 @@ use PHPUnit\TextUI\XmlConfiguration\Loader;
 final class ConfigurationSourceDetector
 {
     /**
-     * Detects the "source" of the configuration.
+     * Detects the files of the configuration's "source", as PHPUnit maps them, except Blade templates.
      *
      * @param  array<int, string>  $arguments
      * @return array<int, string>
@@ -32,9 +32,11 @@ final class ConfigurationSourceDetector
             $xmlConfiguration = new Loader(Facade::emitter())->load($configurationFile);
         }
 
-        return array_map(
-            fn (FilterDirectory $directory): string => (string) realpath($directory->path()),
-            $xmlConfiguration->source()->includeDirectories()->asArray(),
-        );
+        $files = array_keys((new SourceMapper)->map($xmlConfiguration->source()));
+
+        return array_values(array_filter(
+            $files,
+            static fn (string $file): bool => ! str_ends_with($file, '.blade.php'),
+        ));
     }
 }
