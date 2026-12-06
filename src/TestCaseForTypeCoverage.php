@@ -16,6 +16,7 @@ use PHPStan\Rules\DirectRegistry;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleError;
 use PHPStan\Testing\RuleTestCase;
+use ReflectionMethod;
 use TomasVotruba\TypeCoverage\Collectors\ConstantTypeDeclarationCollector;
 use TomasVotruba\TypeCoverage\Collectors\ParamTypeDeclarationCollector;
 use TomasVotruba\TypeCoverage\Collectors\PropertyTypeDeclarationCollector;
@@ -102,6 +103,8 @@ final class TestCaseForTypeCoverage extends RuleTestCase
         $actualErrors = $analyserResult->getUnorderedErrors();
 
         $ruleErrorTransformer = self::getContainer()->getByType(RuleErrorTransformer::class);
+        $transform = new ReflectionMethod(RuleErrorTransformer::class, 'transform');
+        $transformOptions = $transform->getNumberOfParameters() > 4 ? [false] : [];
 
         // PHPStan 2.3.6 removed `getCollectedData()` in favour of `getLazyCollectedData()`.
         $collectedData = method_exists($analyserResult, 'getLazyCollectedData') // @phpstan-ignore function.alreadyNarrowedType
@@ -117,13 +120,15 @@ final class TestCaseForTypeCoverage extends RuleTestCase
             foreach ($ruleRegistry->getRules($nodeType) as $rule) {
                 $ruleErrors = $rule->processNode($node, $scope);
                 foreach ($ruleErrors as $ruleError) {
+                    $error = $ruleErrorTransformer->transform($ruleError, $scope, [], $node, ...$transformOptions);
+
                     if ($this->ignored($ruleError)) {
-                        $this->ignoredErrors[] = $ruleErrorTransformer->transform($ruleError, $scope, [], $node);
+                        $this->ignoredErrors[] = $error;
 
                         continue;
                     }
 
-                    $actualErrors[] = $ruleErrorTransformer->transform($ruleError, $scope, [], $node);
+                    $actualErrors[] = $error;
                 }
             }
         }
