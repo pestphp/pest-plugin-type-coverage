@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pest\TypeCoverage\Support;
 
+use Composer\InstalledVersions;
 use LogicException;
 use Pest\TypeCoverage\Contracts\Cache;
 use PHPStan\Analyser\Error;
@@ -19,9 +20,23 @@ final class FileCache implements Cache
     private const string CACHE_VERSION = 'v3';
 
     /**
+     * The packages whose versions change what the analysis reports.
+     */
+    private const array PACKAGES = [
+        'pestphp/pest-plugin-type-coverage',
+        'phpstan/phpstan',
+        'tomasvotruba/type-coverage',
+    ];
+
+    /**
      * The cache contents, loaded once per process.
      */
     private ?array $contents = null;
+
+    /**
+     * The directory given for the cache, if any.
+     */
+    private ?string $directory = null;
 
     /**
      * The cache instance.
@@ -32,19 +47,24 @@ final class FileCache implements Cache
     }
 
     /**
+     * Gets a cache that keeps its file in the given directory.
+     */
+    public function in(string $directory): self
+    {
+        $cache = new self;
+        $cache->directory = $directory;
+
+        return $cache;
+    }
+
+    /**
      * {@inheritdoc}
      */
     public function has(string $file): bool
     {
-        $fileHash = md5_file($file);
+        $key = $this->key($file);
 
-        if ($fileHash === false) {
-            return false;
-        }
-
-        $items = $this->all();
-
-        return array_key_exists($fileHash, $items);
+        return $key !== null && array_key_exists($key, $this->all());
     }
 
     /**
@@ -52,15 +72,9 @@ final class FileCache implements Cache
      */
     public function get(string $file): array
     {
-        $fileHash = md5_file($file);
+        $key = $this->key($file) ?? throw new LogicException('Failed to compute the hash for the file: '.$file);
 
-        if ($fileHash === false) {
-            throw new LogicException('Failed to compute the hash for the file: '.$file);
-        }
-
-        $items = $this->all();
-
-        return $items[$fileHash] ?? throw new LogicException('No cache found for the file: '.$file);
+        return $this->all()[$key] ?? throw new LogicException('No cache found for the file: '.$file);
     }
 
     /**
@@ -80,9 +94,11 @@ final class FileCache implements Cache
      */
     private function file(): string
     {
-        return dirname(__DIR__, 2)
-            .DIRECTORY_SEPARATOR
-            .'.temp'
+        $directory = $this->directory === null
+            ? dirname(__DIR__, 2).DIRECTORY_SEPARATOR.'.temp'
+            : $this->directory.DIRECTORY_SEPARATOR.'type-coverage';
+
+        return $directory
             .DIRECTORY_SEPARATOR
             .self::CACHE_VERSION
             .'.php';
@@ -93,15 +109,51 @@ final class FileCache implements Cache
      */
     private function all(): array
     {
-        return $this->contents ??= $this->withinLock(function () {
-            if (! is_file($this->file())) {
-                return [];
-            }
+        return $this->contents ??= $this->withinLock($this->read(...));
+    }
 
-            $cache = include $this->file();
+    /**
+     * Reads the entries of the cache file, if it was written with the same versions.
+     */
+    private function read(): array
+    {
+        if (! is_file($this->file())) {
+            return [];
+        }
 
-            return is_array($cache) ? $cache : [];
-        });
+        $cache = include $this->file();
+
+        if (! is_array($cache) || ($cache['fingerprint'] ?? null) !== $this->fingerprint()) {
+            return [];
+        }
+
+        return is_array($cache['entries'] ?? null) ? $cache['entries'] : [];
+    }
+
+    /**
+     * Gets the key of the given file, from its path and contents.
+     */
+    private function key(string $file): ?string
+    {
+        $fileHash = md5_file($file);
+
+        return $fileHash === false ? null : md5($file.$fileHash);
+    }
+
+    /**
+     * Gets the fingerprint of the versions the analysis depends on.
+     */
+    private function fingerprint(): string
+    {
+        $versions = [PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION];
+
+        foreach (self::PACKAGES as $package) {
+            $versions[] = InstalledVersions::isInstalled($package)
+                ? InstalledVersions::getPrettyVersion($package).'@'.InstalledVersions::getReference($package)
+                : '';
+        }
+
+        return md5(implode('|', $versions));
     }
 
     /**
@@ -122,9 +174,9 @@ final class FileCache implements Cache
         $hashedEntries = [];
 
         foreach ($entries as $file => $values) {
-            $fileHash = md5_file($file);
+            $key = $this->key($file);
 
-            if ($fileHash === false) {
+            if ($key === null) {
                 continue;
             }
 
@@ -138,7 +190,7 @@ final class FileCache implements Cache
                 }
             }
 
-            $hashedEntries[$fileHash] = $values;
+            $hashedEntries[$key] = $values;
         }
 
         if ($hashedEntries === []) {
@@ -155,16 +207,11 @@ final class FileCache implements Cache
 
         $this->withinLock(function () use ($hashedEntries) {
             $filePath = $this->file();
-            $cache = [];
 
-            if (is_file($filePath)) {
-                $existingCache = include $filePath;
-                if (is_array($existingCache)) {
-                    $cache = $existingCache;
-                }
-            }
-
-            $cache = array_replace($cache, $hashedEntries);
+            $cache = [
+                'fingerprint' => $this->fingerprint(),
+                'entries' => array_replace($this->read(), $hashedEntries),
+            ];
 
             $content = '<?php return '.var_export($cache, true).';';
 
