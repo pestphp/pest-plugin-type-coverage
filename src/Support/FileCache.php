@@ -24,11 +24,27 @@ final class FileCache implements Cache
     private ?array $contents = null;
 
     /**
+     * The directory given for the cache, if any.
+     */
+    private ?string $directory = null;
+
+    /**
      * The cache instance.
      */
     public static function instance(): self
     {
         return new self;
+    }
+
+    /**
+     * Gets a cache that keeps its file in the given directory.
+     */
+    public function in(string $directory): self
+    {
+        $cache = new self;
+        $cache->directory = $directory;
+
+        return $cache;
     }
 
     /**
@@ -80,9 +96,11 @@ final class FileCache implements Cache
      */
     private function file(): string
     {
-        return dirname(__DIR__, 2)
-            .DIRECTORY_SEPARATOR
-            .'.temp'
+        $directory = $this->directory === null
+            ? dirname(__DIR__, 2).DIRECTORY_SEPARATOR.'.temp'
+            : $this->directory.DIRECTORY_SEPARATOR.'type-coverage';
+
+        return $directory
             .DIRECTORY_SEPARATOR
             .self::CACHE_VERSION
             .'.php';

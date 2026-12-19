@@ -85,3 +85,14 @@ it('skips blade templates', function () {
         rmdir($directory);
     }
 });
+
+it('gets the cache directory of the configuration, relative to its file', function () {
+    expect(ConfigurationSourceDetector::cacheDirectory())
+        ->toBe(realpath(__DIR__.'/../..').DIRECTORY_SEPARATOR.'.phpunit.cache');
+});
+
+it('gets no cache directory when the configuration has none', function () {
+    $config = realpath(__DIR__.'/../Fixtures/phpunit.include.file.xml');
+
+    expect(ConfigurationSourceDetector::cacheDirectory(['--configuration', $config]))->toBeNull();
+});

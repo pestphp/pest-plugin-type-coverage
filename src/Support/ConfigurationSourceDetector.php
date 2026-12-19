@@ -8,6 +8,7 @@ use PHPUnit\Event\Facade;
 use PHPUnit\TextUI\CliArguments\Builder;
 use PHPUnit\TextUI\CliArguments\XmlConfigurationFileFinder;
 use PHPUnit\TextUI\Configuration\SourceMapper;
+use PHPUnit\TextUI\XmlConfiguration\Configuration;
 use PHPUnit\TextUI\XmlConfiguration\DefaultConfiguration;
 use PHPUnit\TextUI\XmlConfiguration\Loader;
 
@@ -24,19 +25,40 @@ final class ConfigurationSourceDetector
      */
     public static function detect(array $arguments = []): array
     {
-        $cliConfiguration = new Builder(Facade::emitter())->fromParameters($arguments);
-        $configurationFile = (new XmlConfigurationFileFinder)->find($cliConfiguration);
-        $xmlConfiguration = DefaultConfiguration::create();
-
-        if (is_string($configurationFile)) {
-            $xmlConfiguration = new Loader(Facade::emitter())->load($configurationFile);
-        }
-
-        $files = array_keys((new SourceMapper)->map($xmlConfiguration->source()));
+        $files = array_keys((new SourceMapper)->map(self::configuration($arguments)->source()));
 
         return array_values(array_filter(
             $files,
             static fn (string $file): bool => ! str_ends_with($file, '.blade.php'),
         ));
+    }
+
+    /**
+     * Gets the configuration's "cacheDirectory", if it has one.
+     *
+     * @param  array<int, string>  $arguments
+     */
+    public static function cacheDirectory(array $arguments = []): ?string
+    {
+        $phpunit = self::configuration($arguments)->phpunit();
+
+        return $phpunit->hasCacheDirectory() ? $phpunit->cacheDirectory() : null;
+    }
+
+    /**
+     * Loads the configuration PHPUnit would use for the given arguments.
+     *
+     * @param  array<int, string>  $arguments
+     */
+    private static function configuration(array $arguments): Configuration
+    {
+        $cliConfiguration = new Builder(Facade::emitter())->fromParameters($arguments);
+        $configurationFile = (new XmlConfigurationFileFinder)->find($cliConfiguration);
+
+        if (! is_string($configurationFile)) {
+            return DefaultConfiguration::create();
+        }
+
+        return new Loader(Facade::emitter())->load($configurationFile);
     }
 }

@@ -66,10 +66,16 @@ class Plugin implements HandlesOriginalArguments
             return;
         }
 
-        $cache = $this->cache;
+        $configurationFile = $this->configurationFile($arguments);
+        $configurationArguments = $configurationFile !== null ? ['--configuration', $configurationFile] : [];
+
+        $cacheDirectory = $this->popArgumentValue('--cache-directory', $arguments)
+            ?? ConfigurationSourceDetector::cacheDirectory($configurationArguments);
+
+        $cache = $cacheDirectory === null ? $this->cache : $this->cache->in($cacheDirectory);
 
         if ($this->hasArgument('--no-cache', $arguments)) {
-            $this->cache->flush();
+            $cache->flush();
 
             $cache = new NullCache;
         }
@@ -124,8 +130,7 @@ class Plugin implements HandlesOriginalArguments
             }
         }
 
-        $configurationFile = $this->configurationFile($arguments);
-        $files = ConfigurationSourceDetector::detect($configurationFile !== null ? ['--configuration', $configurationFile] : []);
+        $files = ConfigurationSourceDetector::detect($configurationArguments);
 
         if ($files === []) {
             View::render('components.badge', [

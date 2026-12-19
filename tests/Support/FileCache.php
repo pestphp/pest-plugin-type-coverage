@@ -62,6 +62,24 @@ it('persists several files with a single write', function () {
         ->and($cache->get($second))->toBe([$second, [], []]);
 });
 
+it('keeps its file in the given directory', function () {
+    $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.uniqid('type-coverage', true);
+    $file = realpath(__DIR__.'/../Fixtures/All.php');
+
+    try {
+        (new FileCache)->in($directory)->persist($file, [$file, [], []]);
+
+        expect($directory.'/type-coverage/v3.php')->toBeFile()
+            ->and((new FileCache)->in($directory)->has($file))->toBeTrue()
+            ->and((new FileCache)->has($file))->toBeFalse();
+    } finally {
+        (new FileCache)->in($directory)->flush();
+        unlink($directory.'/type-coverage/v3.php.lock');
+        rmdir($directory.'/type-coverage');
+        rmdir($directory);
+    }
+});
+
 it('keeps the entries already in the cache file when persisting several files', function () {
     $first = realpath(__DIR__.'/../Fixtures/All.php');
     $second = realpath(__DIR__.'/../Fixtures/ReturnType.php');
