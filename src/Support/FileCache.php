@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pest\TypeCoverage\Support;
 
+use Composer\InstalledVersions;
 use LogicException;
 use Pest\TypeCoverage\Contracts\Cache;
 use PHPStan\Analyser\Error;
@@ -17,6 +18,15 @@ final class FileCache implements Cache
      * The cache version.
      */
     private const string CACHE_VERSION = 'v3';
+
+    /**
+     * The packages whose versions change what the analysis reports.
+     */
+    private const array PACKAGES = [
+        'pestphp/pest-plugin-type-coverage',
+        'phpstan/phpstan',
+        'tomasvotruba/type-coverage',
+    ];
 
     /**
      * The cache contents, loaded once per process.
@@ -99,15 +109,25 @@ final class FileCache implements Cache
      */
     private function all(): array
     {
-        return $this->contents ??= $this->withinLock(function () {
-            if (! is_file($this->file())) {
-                return [];
-            }
+        return $this->contents ??= $this->withinLock($this->read(...));
+    }
 
-            $cache = include $this->file();
+    /**
+     * Reads the entries of the cache file, if it was written with the same versions.
+     */
+    private function read(): array
+    {
+        if (! is_file($this->file())) {
+            return [];
+        }
 
-            return is_array($cache) ? $cache : [];
-        });
+        $cache = include $this->file();
+
+        if (! is_array($cache) || ($cache['fingerprint'] ?? null) !== $this->fingerprint()) {
+            return [];
+        }
+
+        return is_array($cache['entries'] ?? null) ? $cache['entries'] : [];
     }
 
     /**
@@ -118,6 +138,22 @@ final class FileCache implements Cache
         $fileHash = md5_file($file);
 
         return $fileHash === false ? null : md5($file.$fileHash);
+    }
+
+    /**
+     * Gets the fingerprint of the versions the analysis depends on.
+     */
+    private function fingerprint(): string
+    {
+        $versions = [PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION];
+
+        foreach (self::PACKAGES as $package) {
+            $versions[] = InstalledVersions::isInstalled($package)
+                ? InstalledVersions::getPrettyVersion($package).'@'.InstalledVersions::getReference($package)
+                : '';
+        }
+
+        return md5(implode('|', $versions));
     }
 
     /**
@@ -171,16 +207,11 @@ final class FileCache implements Cache
 
         $this->withinLock(function () use ($hashedEntries) {
             $filePath = $this->file();
-            $cache = [];
 
-            if (is_file($filePath)) {
-                $existingCache = include $filePath;
-                if (is_array($existingCache)) {
-                    $cache = $existingCache;
-                }
-            }
-
-            $cache = array_replace($cache, $hashedEntries);
+            $cache = [
+                'fingerprint' => $this->fingerprint(),
+                'entries' => array_replace($this->read(), $hashedEntries),
+            ];
 
             $content = '<?php return '.var_export($cache, true).';';
 

@@ -116,3 +116,33 @@ it('keeps files with the same contents apart', function () {
         rmdir($directory);
     }
 });
+
+it('forgets the entries written with other versions', function () {
+    $first = realpath(__DIR__.'/../Fixtures/All.php');
+    $second = realpath(__DIR__.'/../Fixtures/ReturnType.php');
+    $path = __DIR__.'/../../.temp/v3.php';
+
+    (new FileCache)->persist($first, [$first, [], []]);
+
+    $contents = include $path;
+    $contents['fingerprint'] = 'another version';
+    file_put_contents($path, '<?php return '.var_export($contents, true).';');
+
+    expect((new FileCache)->has($first))->toBeFalse();
+
+    (new FileCache)->persist($second, [$second, [], []]);
+
+    expect((new FileCache)->has($first))->toBeFalse()
+        ->and((new FileCache)->has($second))->toBeTrue();
+});
+
+it('ignores a cache file written without versions', function () {
+    $file = realpath(__DIR__.'/../Fixtures/All.php');
+    $path = __DIR__.'/../../.temp/v3.php';
+
+    (new FileCache)->persist($file, [$file, [], []]);
+
+    file_put_contents($path, '<?php return '.var_export([md5_file($file) => [$file, [], []]], true).';');
+
+    expect((new FileCache)->has($file))->toBeFalse();
+});
