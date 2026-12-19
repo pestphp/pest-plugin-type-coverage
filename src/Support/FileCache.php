@@ -52,15 +52,9 @@ final class FileCache implements Cache
      */
     public function has(string $file): bool
     {
-        $fileHash = md5_file($file);
+        $key = $this->key($file);
 
-        if ($fileHash === false) {
-            return false;
-        }
-
-        $items = $this->all();
-
-        return array_key_exists($fileHash, $items);
+        return $key !== null && array_key_exists($key, $this->all());
     }
 
     /**
@@ -68,15 +62,9 @@ final class FileCache implements Cache
      */
     public function get(string $file): array
     {
-        $fileHash = md5_file($file);
+        $key = $this->key($file) ?? throw new LogicException('Failed to compute the hash for the file: '.$file);
 
-        if ($fileHash === false) {
-            throw new LogicException('Failed to compute the hash for the file: '.$file);
-        }
-
-        $items = $this->all();
-
-        return $items[$fileHash] ?? throw new LogicException('No cache found for the file: '.$file);
+        return $this->all()[$key] ?? throw new LogicException('No cache found for the file: '.$file);
     }
 
     /**
@@ -123,6 +111,16 @@ final class FileCache implements Cache
     }
 
     /**
+     * Gets the key of the given file, from its path and contents.
+     */
+    private function key(string $file): ?string
+    {
+        $fileHash = md5_file($file);
+
+        return $fileHash === false ? null : md5($file.$fileHash);
+    }
+
+    /**
      * {@inheritdoc}
      */
     public function persist(string $file, array $values): void
@@ -140,9 +138,9 @@ final class FileCache implements Cache
         $hashedEntries = [];
 
         foreach ($entries as $file => $values) {
-            $fileHash = md5_file($file);
+            $key = $this->key($file);
 
-            if ($fileHash === false) {
+            if ($key === null) {
                 continue;
             }
 
@@ -156,7 +154,7 @@ final class FileCache implements Cache
                 }
             }
 
-            $hashedEntries[$fileHash] = $values;
+            $hashedEntries[$key] = $values;
         }
 
         if ($hashedEntries === []) {

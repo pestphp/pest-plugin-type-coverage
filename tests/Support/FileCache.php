@@ -93,3 +93,26 @@ it('keeps the entries already in the cache file when persisting several files', 
     expect($cache->has($first))->toBeTrue()
         ->and($cache->has($second))->toBeTrue();
 });
+
+it('keeps files with the same contents apart', function () {
+    $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.uniqid('type-coverage', true);
+    mkdir($directory);
+    $first = $directory.DIRECTORY_SEPARATOR.'First.php';
+    $second = $directory.DIRECTORY_SEPARATOR.'Second.php';
+    file_put_contents($first, '<?php');
+    file_put_contents($second, '<?php');
+
+    try {
+        (new FileCache)->persistMany([
+            $first => [$first, [], []],
+            $second => [$second, [], []],
+        ]);
+
+        expect((new FileCache)->get($first))->toBe([$first, [], []])
+            ->and((new FileCache)->get($second))->toBe([$second, [], []]);
+    } finally {
+        unlink($first);
+        unlink($second);
+        rmdir($directory);
+    }
+});
